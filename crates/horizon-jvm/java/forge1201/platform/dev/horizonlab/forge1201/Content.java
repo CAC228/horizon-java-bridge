@@ -8,12 +8,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackResources;
@@ -58,6 +60,15 @@ public final class Content {
         }
     }
 
+    // Mod registration order can differ between JVMs. Sort the export only,
+    // leaving Forge's IDs and registration order intact.
+    private static <T> Iterable<T> ordered(Iterable<T> values, Function<T, ResourceLocation> key) {
+        var sorted = new ArrayList<T>();
+        values.forEach(sorted::add);
+        sorted.sort(Comparator.comparing(key));
+        return sorted;
+    }
+
     private static String writeFacts(String output) throws IOException {
         Set<String> reduced = projectedBlocks();
         var namespaces = new TreeSet<String>();
@@ -67,7 +78,7 @@ public final class Content {
             json.beginObject().name("minecraft").value("1.20.1");
             json.name("tools").beginArray().endArray(); // No world for loot sampling yet.
             json.name("blocks").beginObject();
-            for (var block : ForgeRegistries.BLOCKS) {
+            for (var block : ordered(ForgeRegistries.BLOCKS, ForgeRegistries.BLOCKS::getKey)) {
                 var key = ForgeRegistries.BLOCKS.getKey(block);
                 if (key.m_135827_().equals("forge")) continue;
                 namespaces.add(key.m_135827_());
@@ -80,7 +91,7 @@ public final class Content {
             }
             json.endObject().name("items").beginObject();
             namespaces.remove("minecraft");
-            for (var item : ForgeRegistries.ITEMS) {
+            for (var item : ordered(ForgeRegistries.ITEMS, ForgeRegistries.ITEMS::getKey)) {
                 var id = ForgeRegistries.ITEMS.getKey(item);
                 if (id.m_135827_().equals("minecraft") || id.m_135827_().equals("forge")) continue;
                 namespaces.add(id.m_135827_());
