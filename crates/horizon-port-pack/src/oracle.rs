@@ -17,6 +17,9 @@ pub use state_table::{STATE_TABLE_FROM, compact_states};
 
 #[derive(Debug, Deserialize)]
 pub struct Facts {
+    /// Present in the Forge 1.20.1 export. Older exports lack this field.
+    #[serde(default)]
+    pub minecraft: Option<String>,
     pub blocks: BTreeMap<String, Block>,
     pub items: BTreeMap<String, Item>,
     #[serde(default)]

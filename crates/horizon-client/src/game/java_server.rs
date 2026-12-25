@@ -100,6 +100,8 @@ mod commands;
 mod entities;
 #[cfg(feature = "java-mods")]
 mod items;
+#[cfg(feature = "java-mods-prototypes")]
+pub(super) mod kinetics;
 #[cfg(feature = "java-mods")]
 mod menus;
 #[cfg(feature = "java-mods")]

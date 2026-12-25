@@ -117,7 +117,7 @@ pub fn start(config: &NeoForge) -> Result<&'static Bridge, String> {
         java_version,
         home: config.home.clone(),
         mods,
-        fabric: false,
+        loader: crate::Loader::System,
         class_archive: None,
     }))
 }

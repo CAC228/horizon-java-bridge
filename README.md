@@ -1,5 +1,13 @@
 <h1 align="center">Horizon Java Bridge</h1>
 
+> **Forge 1.20.1 development branch**
+>
+> This fork adds an opt-in Forge 47.x bootstrap, registry import and selected
+> in-game integrations for Create, Iron Chests and Farmer's Delight. It requires
+> a local JDK 17 and a source build. See the [setup, tests and limitations](docs/java-bridge-1201.md).
+> Only source and tests are provided. The upstream Fabric downloads below do
+> not include this prototype. Back up your worlds and use a new test instance.
+
 <p align="center"><b>Real Fabric mods, running inside <a href="https://github.com/horizon-rust/horizon">Horizon</a>, the Rust rewrite of Minecraft: Java Edition 26.3.</b></p>
 
 <p align="center">

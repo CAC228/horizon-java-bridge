@@ -291,6 +291,9 @@ fn server_class() -> Option<&'static GlobalRef> {
     SERVER_CLASS
         .get_or_init(|| {
             let bridge = crate::get()?;
+            if !bridge.fabric() {
+                return None;
+            }
             let mut env = bridge.vm().attach_current_thread_permanently().ok()?;
             match bridge.find_class(&mut env, "dev/horizonlab/platform/HorizonServer") {
                 Ok(class) => env.new_global_ref(class).ok(),
@@ -1975,24 +1978,22 @@ pub fn export_creative(out: &std::path::Path) -> Result<(), String> {
 
 pub fn export_facts(out: &std::path::Path) -> Result<Vec<String>, String> {
     let bridge = crate::get().ok_or("the JVM is not running")?;
+    let exporter = match bridge.loader {
+        crate::Loader::Fabric => "dev.horizonlab.platform.HorizonContent",
+        #[cfg(feature = "prototypes")]
+        crate::Loader::Forge1201 => "dev.horizonlab.forge1201.Content",
+        crate::Loader::System => return Err("no content exporter for this loader".into()),
+    };
     let mut env = bridge
         .vm()
         .attach_current_thread_permanently()
         .map_err(|e| format!("attach: {e}"))?;
     let result = env.with_local_frame(16, |env| -> jni::errors::Result<String> {
-        let name = env.new_string("dev.horizonlab.platform.HorizonContent")?;
-        let class = env
-            .call_static_method(
-                "dev/horizonlab/bridge/fabric/FabricBoot",
-                "gameClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&name)],
-            )?
-            .l()?;
+        let class = bridge.find_class(env, exporter)?;
         let out = env.new_string(out.to_string_lossy())?;
         let namespaces = env
             .call_static_method(
-                JClass::from(class),
+                class,
                 "exportFacts",
                 "(Ljava/lang/String;)Ljava/lang/String;",
                 &[JValue::Object(&out)],

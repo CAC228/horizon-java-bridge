@@ -33,6 +33,7 @@ saying something works.
 | Game side (Rust) | `crates/horizon-client/src/game/java_mods.rs` (the `java` state; `bridge.rs`: start, content, creative), `java_server.rs` (the types Horizon's files name) + feature-only `java_server/` by area: `tick.rs` (the tick, `apply_java_actions`, `with_java_world`, saves), `blocks.rs` (`JavaBlocks`, random ticks, fluids, neighbours, breaks, level writes, `JAVA_STATES`), `players.rs` (hurts, effects, falls, jumps, teleports, deaths, chat), `menus.rs` (`java_open_menu`, clicks, screens' input, `JAVA_WINDOWS`), `commands.rs`, `items.rs` (items, hoppers, pickups, drops), `entities.rs` (snapshots, attacks, rides, `routed_hit`); `java_screen.rs` (draws frames, sends input, key maps; `Screen::JavaMod` and `CLIENT_WINDOW` for client-only screens; plain, so a plain client draws a bridge server's screens; the server's sends in feature-only `java_screen/host.rs`) |
 | Plain build (no `java-mods`) | `game/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`: every hook Horizon's files call, answering "none"; `java_mods/off.rs`, `java_server/off.rs`: the state. Horizon's own files carry no `cfg(feature = "java-mods")`: the bridge's files are feature-only (`#![cfg]`: `java_device`, `java_entities`, `java_profile`, `java_worldgen`, `creatures/java.rs`, `mounts/java.rs`, `world_loading/java.rs`) or plain hook glue (`<file>/java.rs` in the game) |
 | NeoForge (prototype) | `java/dev/horizonlab/bridge/neo/NeoBoot.java`, `src/neoforge.rs`, `java_mods.rs` (`start_neoforge`, `HORIZON_NEOFORGE`), `java/neoforge/` (fixture, prototype platform), `tools/java_bridge/neoforge/`: see [java-bridge-neoforge.md](java-bridge-neoforge.md) |
+| Forge 1.20.1 (prototype) | [Local install and tests](java-bridge-1201.md) for `src/forge1201.rs`, `java/forge1201/`, `tools/java_bridge/forge1201/` and `HORIZON_FORGE1201` |
 
 ## How a tick flows
 
@@ -2017,8 +2018,9 @@ cargo clippy --profile fast -p horizon-client --features java-mods --bins --lib 
 only for the launcher's owner record ("Ownership"). `java-mods-dev` adds the developers' opt-in
 `HORIZON_JAVA_MODS=1` and the stand-in services variable: every script in `tools/java_bridge/`,
 regress and `lan_e2e --java-mods` build or need it. `java-mods-prototypes` (implies `-dev`) adds
-the NeoForge and Forge 1.12 prototypes (`horizon_jvm::{neoforge,boot112}`, `HORIZON_NEOFORGE`,
-`tests/boot112.rs`); without it the game ignores `HORIZON_NEOFORGE`. **Trap:** a `java-mods` build
+the NeoForge, Forge 1.12 and [Forge 1.20.1](java-bridge-1201.md) prototypes
+(`horizon_jvm::{neoforge,boot112,forge1201}`). Without it the game ignores
+`HORIZON_NEOFORGE` and `HORIZON_FORGE1201`. **Trap:** a `java-mods` build
 started by a script with `HORIZON_JAVA_MODS=1` runs no mods ("no owner record" in the log):
 build with `java-mods-dev`. `tests/test_java_mods_release_features.py` checks the release builds
 name `java-mods` alone.
@@ -2070,7 +2072,7 @@ with an older build installed keeps it until `horizon-launcher java-mods update`
   (`gate::decision`); hand-set variables run nothing (regress `direct`, `forged_word`,
   `forged_record`; `owner` passes with a real record). See "Ownership and licences".
 - A warning before Fabric mods turn on (once per instance); the release build is Fabric-only
-  (dev opt-in and NeoForge/1.12 prototypes behind features no release enables).
+  (dev opt-in and NeoForge/Forge prototypes behind features no release enables).
 - Windows paths and locked files, first-run fixes (Play stops on the real reason, one download at
   a time, wrong-version and duplicate jars flagged, a player's Fabric API skipped).
 - Mods' key bindings in Controls and mods' FOV; Xaero's maps at full resolution; 3D Skin Layers

@@ -534,7 +534,145 @@ impl Game<'_> {
                 );
             }
         }
+        #[cfg(feature = "java-mods-prototypes")]
+        self.draw_forge_parts(camera, &mut draw);
         *out = draw.vertices;
+    }
+    #[cfg(feature = "java-mods-prototypes")]
+    fn draw_forge_parts(&self, camera: DVec3, draw: &mut BlockEntityDraw) {
+        let Some(parts) = super::java_server::kinetics::visuals::read(self.dim.id()) else {
+            return;
+        };
+        for part in parts.iter() {
+            let [x, y, z] = part.pos;
+            let origin = (DVec3::new(x as f64, y as f64, z as f64) - camera).as_vec3();
+            if origin.length_squared() > 64. * 64.
+                || !in_frustum(
+                    self.view_frustum.as_ref(),
+                    origin,
+                    [-2., -2., -2., 3., 3., 3.],
+                )
+            {
+                continue;
+            }
+            let state = self.world.block(x, y, z);
+            if self.res.facts().get(state).name.strip_prefix("create:") != Some(part.block) {
+                continue;
+            }
+            self.mark_block_entity(draw.vertices.len(), state.0);
+            draw.block = part.pos;
+            draw.light = vertex_light(self.world.light(x, y, z));
+            draw.poses.clear();
+            if let Some((pose, models, travel)) = part.band(origin, draw.partial) {
+                draw.poses.push(pose);
+                for (model, distance) in models.into_iter().zip([travel, -travel]) {
+                    if let Some(baked) = self.pack.render.model_catalog.standalone(model) {
+                        for face in &baked.faces {
+                            let Some(&sprite) = self
+                                .pack
+                                .layer_names
+                                .get(&face.layer)
+                                .and_then(|n| self.gui.atlas.sprites.get(n))
+                            else {
+                                continue;
+                            };
+                            draw.belt_face(face.quad.positions, face.quad.uv, sprite, distance);
+                        }
+                    }
+                }
+                draw.poses.clear();
+                if part.model.is_none() {
+                    continue;
+                }
+            }
+            let pose = part.transform(origin, draw.partial);
+            draw.poses.push(pose);
+            if let Some(model) = part.model {
+                self.native_draw_model(draw, model, 0xffffff);
+            } else {
+                // Water wheel blades and radial spokes, mounted around the local Y axle.
+                for i in 0..8 {
+                    let pivot = pose
+                        * Mat4::from_translation(Vec3::splat(0.5))
+                        * Mat4::from_rotation_y(i as f32 * std::f32::consts::FRAC_PI_4);
+                    let radius = part.radius;
+                    for (at, size, wood) in [
+                        (
+                            radius * 0.5,
+                            Vec3::new(radius, 0.26, 0.13),
+                            "minecraft:dark_oak_planks",
+                        ),
+                        (
+                            radius - 0.09,
+                            Vec3::new(0.18, 0.78, radius * 0.52),
+                            "minecraft:spruce_planks",
+                        ),
+                    ] {
+                        draw.poses[0] = pivot
+                            * Mat4::from_translation(Vec3::X * at)
+                            * Mat4::from_scale(size)
+                            * Mat4::from_translation(-Vec3::splat(0.5));
+                        self.native_draw_block(draw, wood, &[]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "java-mods-prototypes")]
+impl BlockEntityDraw {
+    // The band runs along local +Z. Split at the moving texture seam so
+    // interpolated UVs never stray into the next sprite in the atlas.
+    fn belt_face(
+        &mut self,
+        mut p: [[f32; 3]; 4],
+        mut uv: [[f32; 2]; 4],
+        sprite: Rect,
+        distance: f32,
+    ) {
+        if (p[1][2] - p[0][2]).abs() < 0.5 {
+            p.rotate_left(1);
+            uv.rotate_left(1);
+        }
+        let dz = p[1][2] - p[0][2];
+        let dv = uv[1][1] - uv[0][1];
+        if dz.abs() < 0.5 || dv.abs() < 0.5 || (uv[2][1] - uv[1][1]).abs() > 0.01 {
+            self.quad(p, uv, sprite, 0xffffff);
+            return;
+        }
+        let start = uv[0][1] - distance * (dv / dz).signum();
+        let point = |i: usize, j: usize, t: f32| {
+            Vec3::from_array(p[i])
+                .lerp(Vec3::from_array(p[j]), t)
+                .to_array()
+        };
+        for tile in [-1., 0., 1.] {
+            let a = (tile - start) / dv;
+            let b = (tile + 1. - start) / dv;
+            let lo = a.min(b).max(0.);
+            let hi = a.max(b).min(1.);
+            if hi - lo < 1e-5 {
+                continue;
+            }
+            let v = |t: f32| (start + dv * t - tile).clamp(0., 1.);
+            self.quad(
+                [
+                    point(0, 1, lo),
+                    point(0, 1, hi),
+                    point(3, 2, hi),
+                    point(3, 2, lo),
+                ],
+                [
+                    [uv[0][0], v(lo)],
+                    [uv[1][0], v(hi)],
+                    [uv[2][0], v(hi)],
+                    [uv[3][0], v(lo)],
+                ],
+                sprite,
+                0xffffff,
+            );
+        }
     }
 }
 

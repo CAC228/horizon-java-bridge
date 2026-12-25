@@ -65,6 +65,8 @@ fn native_declared() -> &'static (
 pub(super) fn register_standalone_models() {
     let mut names = Vec::new();
     Game::native_standalone_models(&mut names);
+    #[cfg(feature = "java-mods-prototypes")]
+    super::java_server::kinetics::visuals::register(&mut names);
     horizon_client::models::register_standalone(names);
 }
 

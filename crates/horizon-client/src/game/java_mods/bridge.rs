@@ -88,6 +88,12 @@ impl Game<'_> {
         if jars.is_empty() {
             return;
         }
+        // The Forge prototype uses each level's chunk revisions, not Fabric's write queue.
+        #[cfg(feature = "java-mods-prototypes")]
+        if forge1201_install().is_some() {
+            spawn_start(dir, jars);
+            return;
+        }
         let _ = horizon_client::world::SET_HOOK.set(super::super::java_server::java_block_set);
         // Started already while the resources loaded (`java_content`), as a rule.
         spawn_start(dir, jars);
@@ -200,6 +206,10 @@ fn install_root(args: impl Iterator<Item = String>) -> Option<PathBuf> {
 /// (`horizon_jvm::renderers`). Worked out once for a set of jars.
 fn run_jars(dir: &Path) -> Vec<PathBuf> {
     let jars = horizon_jvm::jars(dir);
+    #[cfg(feature = "java-mods-prototypes")]
+    if forge1201_install().is_some() {
+        return jars; // FML resolves these. Fabric's filters have no say here.
+    }
     let mut last = SPLIT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((all, kept, _)) = last.as_ref()
         && *all == jars
@@ -257,6 +267,25 @@ fn left_out() -> Vec<horizon_jvm::renderers::LeftOut> {
 /// with Java and Fabric started for it (they stay up for the game).
 pub(in crate::game) fn java_content(base: &Path) -> Vec<PathBuf> {
     let (dir, jars) = mod_jars();
+    #[cfg(feature = "java-mods-prototypes")]
+    if forge1201_install().is_some() && !jars.is_empty() {
+        // Always start FML before using the exported registries. A previous run's
+        // definitions can't substitute for mods that failed to load this time.
+        static CONTENT: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+        return CONTENT
+            .get_or_init(|| {
+                if !start(&checkout(), &dir, jars.clone(), bridge_side()) {
+                    return Vec::new();
+                }
+                let cache = forge1201_session().join("content");
+                horizon_jvm::content::build(&jars, base, &cache, &|l| log::info!("{l}"))
+                    .unwrap_or_else(|e| {
+                        not_started(&format!("Forge 1.20.1 content: {e}"));
+                        Vec::new()
+                    })
+            })
+            .clone();
+    }
     if jars.is_empty() || neoforge_install().is_some() {
         // NeoForge (prototype): no content conversion yet.
         return Vec::new();
@@ -289,6 +318,10 @@ pub(in crate::game) fn java_content(base: &Path) -> Vec<PathBuf> {
 /// Puts the creative tabs the Java mods' content build exported (their tabs, their items in
 /// vanilla's, the search index) over the prepared ones in the game's content root `out`.
 pub(in crate::game) fn java_creative(out: &Path) {
+    #[cfg(feature = "java-mods-prototypes")]
+    if forge1201_install().is_some() {
+        return; // No Forge client yet. Never reuse Fabric's inventory or tints.
+    }
     let cache = super::super::mods::horizon_cache().join("java-content");
     // The mods' block tints, for the mesher (BOP's flowering leaves take the foliage colour).
     if let Some(tints) = horizon_jvm::content::tints(&cache) {
@@ -497,6 +530,26 @@ fn start_once(root: &Path, dir: &Path, jars: Vec<PathBuf>, side: horizon_jvm::Si
     let started = std::time::Instant::now();
     let work = root.join(".local/bridge");
     #[cfg(feature = "java-mods-prototypes")]
+    if let Some(install) = forge1201_install() {
+        match start_forge1201(&install, &jars) {
+            Ok(bridge) => {
+                log::info!(
+                    "Java mods: Forge 1.20.1 registries loaded in {} ms: {}",
+                    started.elapsed().as_millis(),
+                    bridge.mods().join(", ")
+                );
+                log::warn!(
+                    "Experimental Forge mode: static content and basic Create drives. No general machine ticks or mod screens."
+                );
+                return true;
+            }
+            Err(e) => {
+                not_started(&format!("Forge 1.20.1: {e}"));
+                return false;
+            }
+        }
+    }
+    #[cfg(feature = "java-mods-prototypes")]
     if let Some(install) = neoforge_install() {
         return start_neoforge(&work, &install, &jars, started);
     }
@@ -584,6 +637,49 @@ fn start_once(root: &Path, dir: &Path, jars: Vec<PathBuf>, side: horizon_jvm::Si
         }
     }
     true
+}
+
+#[cfg(feature = "java-mods-prototypes")]
+fn forge1201_install() -> Option<PathBuf> {
+    std::env::var_os("HORIZON_FORGE1201")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+}
+
+/// One fresh session per launch. No old jars, cross-loader cache or player configs.
+#[cfg(feature = "java-mods-prototypes")]
+fn forge1201_session() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let cache = horizon_jvm::plain_path(&super::super::mods::horizon_cache());
+        cache.join(format!(
+            "forge1201-{}-{}",
+            std::process::id(),
+            time.as_nanos()
+        ))
+    })
+}
+
+#[cfg(feature = "java-mods-prototypes")]
+fn start_forge1201(
+    install: &Path,
+    jars: &[PathBuf],
+) -> Result<&'static horizon_jvm::Bridge, String> {
+    if neoforge_install().is_some() {
+        return Err("select either HORIZON_FORGE1201 or HORIZON_NEOFORGE".into());
+    }
+    let home = std::env::var_os("HORIZON_FORGE1201_JAVA_HOME")
+        .or_else(|| std::env::var_os("JAVA_HOME"))
+        .ok_or("set HORIZON_FORGE1201_JAVA_HOME to Java 17")?;
+    let dir = forge1201_session();
+    std::fs::create_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (bridge, report) =
+        horizon_jvm::forge1201::start(Path::new(&home), install, &dir.join("game"), jars)?;
+    std::fs::write(dir.join("report.json"), report.to_string()).map_err(|e| e.to_string())?;
+    Ok(bridge)
 }
 
 /// `HORIZON_NEOFORGE`: a folder NeoForge's installer ran in (`--installServer`), set up by
@@ -697,4 +793,108 @@ fn game_version(root: &Path) -> Result<String, String> {
         .and_then(serde_json::Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| "research-lock.json has no minecraft version".into())
+}
+
+/// Run alone from the isolated fixture directory prepared by forge1201/run.py.
+/// A real JVM cannot be restarted between Rust tests in the same process.
+#[cfg(all(test, feature = "java-mods-prototypes"))]
+#[test]
+#[ignore = "requires the local Forge 1.20.1 installation and only the fixture in mods-java"]
+fn forge1201_crafts_lamp() {
+    use horizon_client::{
+        crafting::Recipes,
+        items::{ItemStack, Items},
+    };
+    use horizon_world::loot::PackOverlay;
+
+    assert!(forge1201_install().is_some());
+    let (_, jars) = mod_jars();
+    assert_eq!(jars.len(), 1);
+    assert!(jars[0].ends_with("forge1201-fixture.jar"));
+    // Let the porter use all templates. The test only needs the mod's data, no world or GPU.
+    let folders = java_content(Path::new("empty-resources"));
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders, java_content(Path::new("empty-resources")));
+    assert!(!java_loading());
+    let folder = &folders[0];
+    let sources = ["gear", "lamp"].map(|name| {
+        let file = folder.join(format!("data/forgehello/recipe/{name}.json"));
+        let recipe = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        (format!("forgehello:{name}"), recipe)
+    });
+    let recipes = Recipes::from_sources(
+        folder,
+        &Items::for_tests(Default::default()),
+        &PackOverlay::NONE,
+        sources.into(),
+    )
+    .unwrap();
+    let iron = vec![Some(ItemStack::new("minecraft:iron_ingot", 1)); 4];
+    let gear = recipes.craft(&iron, 2).unwrap();
+    assert_eq!((&*gear.item, gear.count), ("forgehello:gear", 1));
+    let mut grid = [Some(gear), None, None, None];
+    assert!(recipes.craft(&grid, 2).is_none());
+    grid[3] = Some(ItemStack::new("minecraft:redstone", 1));
+    let lamp = recipes.craft(&grid, 2).unwrap();
+    assert_eq!((&*lamp.item, lamp.count), ("forgehello:lamp", 1));
+}
+
+/// Check one concrete grid for every converted crafting recipe, without a world.
+/// This checks parsing and matching. It cannot establish progression or playability.
+#[cfg(all(test, feature = "java-mods-prototypes"))]
+#[test]
+#[ignore = "run only via forge1201/run.py --client-test --mods DIR with trusted mods"]
+fn forge1201_pack_crafting() {
+    use horizon_client::{
+        crafting::Recipes,
+        items::{ItemStack, Items},
+        json_folder,
+    };
+    use horizon_world::loot::PackOverlay;
+
+    assert!(forge1201_install().is_some());
+    let folders = java_content(Path::new("empty-resources"));
+    assert!(!folders.is_empty());
+    let items = Items::for_tests(Default::default());
+    let mut matched = Vec::new();
+    for folder in folders {
+        let package = horizon_mods::Package::read(&folder).unwrap();
+        let namespace = package.manifest.id;
+        let dir = folder.join("data").join(&namespace).join("recipe");
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut sources = Vec::new();
+        for file in &json_folder::read(&dir).unwrap().files {
+            let recipe: serde_json::Value = serde_json::from_slice(file.bytes().unwrap()).unwrap();
+            if matches!(
+                recipe["type"].as_str(),
+                Some("minecraft:crafting_shaped" | "minecraft:crafting_shapeless")
+            ) {
+                sources.push((format!("{namespace}:{}", file.name), recipe));
+            }
+        }
+        let ids = sources.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        let recipes = Recipes::from_sources(&folder, &items, &PackOverlay::NONE, sources).unwrap();
+        for id in ids {
+            let placement = recipes
+                .placement(&id)
+                .unwrap_or_else(|| panic!("unread recipe {id}"));
+            let width = placement.shaped.map_or(3, |(w, _)| w);
+            let mut grid = vec![None; 9];
+            for (i, &slot) in placement.slots.iter().enumerate() {
+                if slot >= 0 {
+                    let item = &placement.ingredients[slot as usize].order[0];
+                    grid[(i / width) * 3 + i % width] = Some(ItemStack::new(item.as_str(), 1));
+                }
+            }
+            assert!(
+                recipes.recipe_matches(&id, &grid, 3),
+                "unmatched recipe {id}"
+            );
+            matched.push(id);
+        }
+    }
+    let report = serde_json::json!({"matched":matched.len(), "recipes":matched});
+    std::fs::write("crafting.json", serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }

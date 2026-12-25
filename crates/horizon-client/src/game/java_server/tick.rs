@@ -13,6 +13,8 @@ use serde_json::Value;
 /// `ModsState::java`.
 #[derive(Default)]
 pub(in crate::game) struct JavaServerState {
+    #[cfg(feature = "java-mods-prototypes")]
+    pub(super) drives: super::kinetics::Drives,
     pub(super) players: Vec<JavaPlayer>,
     pub(super) events: Vec<ModEvent>,
     /// Blocks Java mods set, by dimension, made before that level's next tick.

@@ -13,6 +13,7 @@ use std::{
     path::Path,
 };
 mod declare;
+mod forge1201;
 mod invisible;
 mod legacy_lang;
 mod texture_namespaces;
@@ -914,6 +915,9 @@ pub fn carry(
         .chain(report.namespaces.iter().map(String::as_str))
         .collect();
     let names: BTreeSet<String> = zip.file_names().flatten().map(|n| n.into_owned()).collect();
+    let forge1201 = facts.filter(|f| {
+        f.minecraft.as_deref() == Some("1.20.1") && names.contains("META-INF/mods.toml")
+    });
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().map_err(|e| e.to_string())?.into_owned();
@@ -921,7 +925,7 @@ pub fn carry(
         // translations so and makes JSON of them at runtime, in a resource pack of its own) is
         // carried as the JSON vanilla reads, unless the jar has that JSON too.
         let lang = legacy_lang::legacy_lang(&name).filter(|json| !names.contains(json));
-        let name = lang.clone().unwrap_or(name);
+        let mut name = lang.clone().unwrap_or(name);
         let Some(keep) = place(&name, &owned) else {
             continue;
         };
@@ -942,9 +946,24 @@ pub fn carry(
         } else {
             None
         };
-        let keep = keep && unreadable.is_none();
+        let mut keep = keep && unreadable.is_none();
         if let Some(why) = unreadable {
             report.unreadable.insert(name.clone(), why);
+        }
+        // Never enable an old conditional or custom recipe just by renaming its folder.
+        // Keep unsupported files and duplicates outside the game's resource path.
+        if let Some(forge) = forge1201
+            && keep
+            && let Some(path) = forge1201::recipe_path(&name)
+        {
+            if !names.contains(&path)
+                && let Some(converted) = forge1201::crafting(&bytes, &forge.tags.item)
+            {
+                name = path;
+                bytes = converted;
+            } else {
+                keep = false;
+            }
         }
         let dest = if keep {
             report.copied += 1;
@@ -1119,6 +1138,9 @@ pub fn carry(
             }
         }
         write(&dest, &bytes)?;
+    }
+    if forge1201.is_some() {
+        forge1201::models::install(id, &inside, &blockstates)?;
     }
     // Entries the mod adds to other structure sets in Java code, for the
     // structures it has.

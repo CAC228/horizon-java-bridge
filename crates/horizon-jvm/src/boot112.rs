@@ -202,7 +202,7 @@ pub fn start(config: &Cleanroom) -> Result<(&'static Bridge, String), String> {
         java_version,
         home: config.home.clone(),
         mods,
-        fabric: false,
+        loader: crate::Loader::System,
         class_archive: None,
     });
     Ok((bridge, report))

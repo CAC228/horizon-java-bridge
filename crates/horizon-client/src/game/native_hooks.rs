@@ -3114,6 +3114,10 @@ impl Game<'_> {
         container: &mut Option<ModContainer>,
     ) {
         mod_api::dispatch_block_entity_container(self, mod_api::mods(), block, container);
+        #[cfg(feature = "java-mods-prototypes")]
+        if container.is_none() {
+            *container = super::forge_containers::container(block);
+        }
     }
     /// Block `block`'s block entity has fluid tanks: set `fluids` when the
     /// block is yours, in the container's shape — each tank's capacity in
@@ -3404,6 +3408,10 @@ impl Game<'_> {
     /// there either, so shift-clicks never fill it. API 19.
     pub(super) fn native_screen(&self, block: &str, screen: &mut Option<NativeScreen>) {
         mod_api::dispatch_screen(self, mod_api::mods(), block, screen);
+        #[cfg(feature = "java-mods-prototypes")]
+        if screen.is_none() {
+            *screen = super::forge_containers::screen(block);
+        }
     }
     /// Draw block `block`'s screen at `origin` (its top left, GUI pixels),
     /// over a plain panel with its slots' frames and under the items and
@@ -9645,6 +9653,10 @@ impl Game<'_> {
         }
         let mut entity = None;
         self.native_block_entity(name, &mut entity);
+        #[cfg(feature = "java-mods-prototypes")]
+        if entity.is_none() && super::forge_containers::layout(name).is_some() {
+            entity = Some((name.to_owned(), Default::default()));
+        }
         let (id, nbt) = entity?;
         Some(BlockEntity::Mod(Box::new(
             ModBlockEntityFields {
@@ -9755,6 +9767,10 @@ impl Game<'_> {
     }
     /// Whether a native mod's block `name` has a ticking block entity.
     pub(super) fn native_ticks(&self, name: &str) -> bool {
+        #[cfg(feature = "java-mods-prototypes")]
+        if name == super::forge_containers::POT && horizon_jvm::forge1201::active() {
+            return true;
+        }
         let mut ticks = false;
         self.native_block_entity_ticks(name, &mut ticks);
         ticks
@@ -10035,6 +10051,10 @@ impl Game<'_> {
             taken.nbt.insert("Items".into(), items);
         }
         self.native_block_entity_tick([pos.0, pos.1, pos.2], &mut taken);
+        #[cfg(feature = "java-mods-prototypes")]
+        if taken.id == super::forge_containers::POT && horizon_jvm::forge1201::active() {
+            self.cook_forge(pos, &mut taken);
+        }
         self.put_back_mod_block_entity(pos, taken, &items);
     }
     /// Puts back a mod block entity taken out for a call, unless the call

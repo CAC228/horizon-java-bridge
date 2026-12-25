@@ -161,6 +161,8 @@ pub(crate) mod java_mods;
 mod java_profile;
 mod java_screen;
 mod java_server;
+#[cfg(feature = "java-mods-prototypes")]
+mod forge_containers;
 mod java_worldgen;
 mod jigsaw_blocks;
 mod jigsaw_edit;
@@ -1490,6 +1492,20 @@ impl LevelAccess for GameLevel<'_> {
     ) {
         if self.native_authoritative {
             self.native_state_for_placement(self.dimension, state, context, fluid, answer);
+            #[cfg(feature = "java-mods-prototypes")]
+            if answer.is_none()
+                && context.item.starts_with("create:")
+                && horizon_jvm::forge1201::kinetics::enabled()
+                && let Some(oriented) = java_server::kinetics::placement(
+                    self.registry,
+                    state,
+                    self.block_state(context.hit_pos),
+                    context.face,
+                    context.sneaking,
+                )
+            {
+                *answer = Some(Some(oriented));
+            }
         }
     }
     fn before_can_survive(&self, pos: BlockPos, state: BlockStateId, survives: &mut Option<bool>) {
@@ -6716,6 +6732,12 @@ impl Game<'_> {
             && let Some(hit) = block_hit
         {
             let held = self.held().cloned();
+            #[cfg(feature = "java-mods-prototypes")]
+            if self.remote.is_none() && self.forge_menu(hit.pos) {
+                self.open_menu(hit.pos);
+                self.swing_arm();
+                return Ok(true);
+            }
             if self.use_lectern(hit.pos, held.as_ref()) {
                 self.swing_arm();
                 return Ok(true);

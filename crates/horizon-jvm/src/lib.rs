@@ -23,6 +23,8 @@ pub mod content;
 pub mod device;
 pub mod events;
 pub mod facade;
+#[cfg(feature = "prototypes")]
+pub mod forge1201;
 pub mod gate;
 pub mod gpu;
 pub mod libs;
@@ -118,14 +120,21 @@ pub struct Fabric {
     pub side: Side,
 }
 
+enum Loader {
+    System,
+    Fabric,
+    #[cfg(feature = "prototypes")]
+    Forge1201,
+}
+
 /// The running JVM.
 pub struct Bridge {
     vm: JavaVM,
     java_version: String,
     home: PathBuf,
-    /// The mods Fabric loaded, `id version`, built-in ones included; empty without Fabric.
+    /// Mods reported by the running loader, including builtins.
     mods: Vec<String>,
-    fabric: bool,
+    loader: Loader,
     class_archive: Option<PathBuf>,
 }
 
@@ -144,14 +153,14 @@ impl Bridge {
     }
     /// Whether Fabric Loader started.
     pub fn fabric(&self) -> bool {
-        self.fabric
+        matches!(self.loader, Loader::Fabric)
     }
-    /// The mods Fabric loaded, as `id version`: `minecraft`, `java` and `fabricloader` too.
+    /// The loaded mods as `id version`, including the loader and Minecraft.
     pub fn mods(&self) -> &[String] {
         &self.mods
     }
     /// Loads (and initializes) a class by its binary name, `net/minecraft/...`: through
-    /// Fabric's class loader when Fabric runs (so Mixins apply), else the system one.
+    /// the appropriate transforming class loader when available.
     pub fn check_class(&self, name: &str) -> Result<(), String> {
         let mut env = self
             .vm
@@ -166,19 +175,22 @@ impl Bridge {
             Err(e) => Err(describe(&mut env, e)),
         }
     }
-    /// A game or mod class, through Fabric's class loader when Fabric runs.
+    /// A transformed game or mod class, or a class on the system class path.
     pub fn find_class<'local>(
         &self,
         env: &mut JNIEnv<'local>,
         name: &str,
     ) -> jni::errors::Result<JClass<'local>> {
-        if !self.fabric {
-            return env.find_class(name);
-        }
+        let provider = match self.loader {
+            Loader::System => return env.find_class(name),
+            Loader::Fabric => "dev/horizonlab/bridge/fabric/FabricBoot",
+            #[cfg(feature = "prototypes")]
+            Loader::Forge1201 => forge1201::BOOT,
+        };
         let name = env.new_string(name)?;
         let class = env
             .call_static_method(
-                "dev/horizonlab/bridge/fabric/FabricBoot",
+                provider,
                 "gameClass",
                 "(Ljava/lang/String;)Ljava/lang/Class;",
                 &[JValue::Object(&name)],
@@ -421,7 +433,11 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
         java_version,
         home: config.home.clone(),
         mods,
-        fabric: config.fabric.is_some(),
+        loader: if config.fabric.is_some() {
+            Loader::Fabric
+        } else {
+            Loader::System
+        },
         class_archive: config.class_archive.clone(),
     }))
 }

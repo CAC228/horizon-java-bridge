@@ -551,6 +551,11 @@ impl Game<'_> {
     /// The random ticks this level's blocks of Java mods got: the mods run them
     /// (`BlockState.randomTick`), on the world as it is now.
     pub(in crate::game) fn java_random_ticks(&mut self) {
+        #[cfg(feature = "java-mods-prototypes")]
+        if self.remote.is_none() && horizon_jvm::forge1201::kinetics::enabled() {
+            self.tick_create_drives();
+            return;
+        }
         {
             if !java_mods_on() {
                 return;

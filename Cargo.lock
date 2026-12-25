@@ -1605,6 +1605,7 @@ dependencies = [
 name = "horizon-jvm"
 version = "0.1.0"
 dependencies = [
+ "horizon-mods",
  "horizon-port-pack",
  "horizon-prepare",
  "jni 0.21.1",

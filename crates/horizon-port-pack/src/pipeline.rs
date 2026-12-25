@@ -87,13 +87,53 @@ pub fn inventory(work: &Path, offline: bool, log: Log) -> Result<Vec<inventory::
     Ok(records)
 }
 
-/// The vanilla blocks a prepared resource root has (`facts.json`'s defaults).
-fn vanilla_blocks(resources: &Path) -> Result<BTreeSet<String>, String> {
+/// The host resolves a shape by its full property tuple. A matching registry
+/// name alone is insufficient across versions (e.g. piglin_head gained powered).
+fn host_states(facts: &serde_json::Value) -> Result<BTreeMap<&str, BTreeSet<String>>, String> {
+    let rows = facts["states"].as_array().ok_or("facts.json: no states")?;
+    let mut keys = BTreeMap::<&str, BTreeSet<String>>::new();
+    for row in rows {
+        let name = row[0].as_str().ok_or("facts.json: missing block name")?;
+        let mut pairs = Vec::new();
+        if let Some(properties) = row[4].get("properties").and_then(|v| v.as_object()) {
+            for (key, value) in properties {
+                let value = value.as_str().ok_or("facts.json: invalid property")?;
+                pairs.push(format!("{key}={value}"));
+            }
+        }
+        pairs.sort_unstable();
+        keys.entry(name).or_default().insert(pairs.join(","));
+    }
+    Ok(keys)
+}
+
+/// Filter both template blocks and shape donors before nearest-shape matching.
+/// A rejected template can still be represented using the mod's own boxes.
+fn vanilla_blocks(
+    resources: &Path,
+    source: Option<&oracle::Facts>,
+) -> Result<BTreeSet<String>, String> {
     let facts: serde_json::Value = read_json(&resources.join("facts.json"))?;
     let defaults = facts["defaults"]
         .as_object()
         .ok_or("facts.json: no defaults")?;
-    Ok(defaults.keys().cloned().collect())
+    let mut allowed: BTreeSet<_> = defaults.keys().cloned().collect();
+    if let Some(source) = source.filter(|s| s.minecraft.as_deref() == Some("1.20.1")) {
+        let host = host_states(&facts)?;
+        allowed.retain(|name| {
+            let Some(block) = source.blocks.get(name) else {
+                return false;
+            };
+            host.get(name.as_str()).is_some_and(|states| {
+                states.len() == block.states.len()
+                    && block
+                        .states
+                        .keys()
+                        .all(|key| states.contains(&oracle::state_key(key)))
+            })
+        });
+    }
+    Ok(allowed)
 }
 
 /// Step 4: the content mods with a jar (or the ones in `only`) carried over
@@ -124,7 +164,7 @@ pub fn carry(
     };
     // Without the prepared tables, templates are not limited to what the game has.
     let vanilla = resources.and_then(|r| {
-        vanilla_blocks(r)
+        vanilla_blocks(r, facts.as_ref())
             .inspect_err(|e| log(format!("templates not limited to the game's blocks: {e}")))
             .ok()
     });
@@ -362,6 +402,45 @@ pub fn port(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forge1201_templates_require_all_host_state_properties() {
+        use serde_json::json;
+        let host = std::env::temp_dir().join(format!("port-pack-host-{}", std::process::id()));
+        fs::create_dir(&host).unwrap();
+        let facts = json!({
+            "defaults":{"minecraft:piglin_head":0,"minecraft:stone":1,"minecraft:stairs":2},
+            "states":[
+                ["minecraft:piglin_head",false,false,"",{"properties":{"rotation":"0","powered":"false"}}],
+                ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
+                ["minecraft:stairs",false,false,"",{"properties":{"facing":"west","half":"bottom"}}]
+            ]
+        });
+        write_json(&host.join("facts.json"), &facts).unwrap();
+        let block = |key: &str| {
+            json!({
+                "class":[], "properties":{}, "default":key, "item":"minecraft:air",
+                "explosion_resistance":0, "friction":0.6, "speed_factor":1, "jump_factor":1,
+                "states":{(key):{"hardness":1,"emission":0,"requires_tool":false,"map_color_id":0,
+                             "sound":null,"outline":[],"collision":[]}}
+            })
+        };
+        let legacy: oracle::Facts = serde_json::from_value(json!({
+            "minecraft":"1.20.1","items":{},"blocks":{
+                "minecraft:piglin_head":block("rotation=0"),
+                "minecraft:stone":block(""),
+                "minecraft:stairs":block("half=bottom,facing=west")
+            }
+        }))
+        .unwrap();
+        let templates = vanilla_blocks(&host, Some(&legacy)).unwrap();
+        assert!(!templates.contains("minecraft:piglin_head"));
+        assert!(templates.contains("minecraft:stone"));
+        assert!(templates.contains("minecraft:stairs"));
+        assert_eq!(vanilla_blocks(&host, None).unwrap().len(), 3);
+        fs::remove_file(host.join("facts.json")).unwrap();
+        fs::remove_dir(host).unwrap();
+    }
 
     #[test]
     fn prepared_resources_without_items_json_still_carry() {

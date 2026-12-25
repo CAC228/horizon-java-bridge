@@ -123,7 +123,7 @@ java-mods = ["dep:horizon-jvm"]
 # `HORIZON_JAVA_MODS=1` opt-in, which runs the mods without the launcher's owner record
 # (horizon-jvm's gate.rs). Release builds use `java-mods` alone.
 java-mods-dev = ["java-mods", "horizon-jvm/dev"]
-# The NeoForge and Forge 1.12 prototypes (`HORIZON_NEOFORGE`, docs/java-bridge-neoforge.md): never
+# The NeoForge and Forge prototypes (`HORIZON_NEOFORGE`, `HORIZON_FORGE1201`): never
 # in a release build.
 java-mods-prototypes = ["java-mods-dev", "horizon-jvm/prototypes"]
 # Records the call sites of mob random draws (`mob_ai_probe` traces).

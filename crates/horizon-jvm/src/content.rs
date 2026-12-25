@@ -115,7 +115,7 @@ fn nested_jars(jar: &Path, mods: &Path, depth: u32) {
     }
 }
 
-/// Builds the content mods of `jars` into `cache` (the JVM and Fabric running, with these
+/// Builds the content mods of `jars` into `cache` (the JVM and loader running, with these
 /// jars as mods), for the prepared game at `resources`: the folders to load.
 pub fn build(
     jars: &[PathBuf],
@@ -124,6 +124,24 @@ pub fn build(
     log: &dyn Fn(String),
 ) -> Result<Vec<PathBuf>, String> {
     let _ = std::fs::remove_dir_all(cache);
+    build_inner(jars, Some(resources), cache, log)
+}
+
+/// Run the same content pipeline without a prepared 26.3 install. Only a fresh
+/// destination is allowed, and the result is never cached as a playable instance.
+#[cfg(feature = "prototypes")]
+pub fn preview(jars: &[PathBuf], out: &Path, log: &dyn Fn(String)) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    build_inner(jars, None, out, log)
+}
+
+fn build_inner(
+    jars: &[PathBuf],
+    resources: Option<&Path>,
+    cache: &Path,
+    log: &dyn Fn(String),
+) -> Result<Vec<PathBuf>, String> {
+    let bridge = crate::get().ok_or("the JVM is not running")?;
     let work = cache.join("work");
     // An instance folder as the porter imports one: the jars in mods/, the loader named.
     let instance = cache.join("instance");
@@ -132,12 +150,27 @@ pub fn build(
     for jar in jars {
         let name = jar.file_name().ok_or("a jar without a name")?;
         std::fs::copy(jar, mods.join(name)).map_err(|e| format!("{}: {e}", jar.display()))?;
-        nested_jars(jar, &mods, 2);
+        if bridge.fabric() {
+            nested_jars(jar, &mods, 2);
+        }
     }
+    let (version, loader, loader_version) = match bridge.loader {
+        crate::Loader::Fabric => ("26.3", "net.fabricmc.fabric-loader", "0.20.1"),
+        #[cfg(feature = "prototypes")]
+        crate::Loader::Forge1201 => {
+            let version = bridge
+                .mods()
+                .iter()
+                .find_map(|m| m.strip_prefix("forge "))
+                .ok_or("no Forge version in the loaded mods")?;
+            ("1.20.1", "net.minecraftforge", version)
+        }
+        crate::Loader::System => return Err("no content support for this loader".into()),
+    };
     let pack = serde_json::json!({
         "components": [
-            {"uid": "net.minecraft", "version": "26.3"},
-            {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"},
+            {"uid": "net.minecraft", "version": version},
+            {"uid": loader, "version": loader_version},
         ]
     });
     std::fs::write(instance.join("mmc-pack.json"), pack.to_string())
@@ -157,18 +190,22 @@ pub fn build(
     // Every jar is carried: its assets and data under its own namespaces (a mod with no
     // blocks still has names, recipes and loot Horizon reads).
     let all: Vec<String> = records.iter().map(|r| r.key.clone()).collect();
-    horizon_port_pack::pipeline::carry(&work, Some(resources), &all, &log_line)?;
-    // The creative tabs with the mods' (the game puts it over the prepared one: `creative`).
-    match crate::events::export_creative(&cache.join(CREATIVE)) {
-        Ok(()) => log("Java mods' content: creative tabs exported".into()),
-        Err(e) => log(format!("Java mods' content: no creative tabs: {e}")),
-    }
-    // The mods' block tints (the client's: none on a dedicated server, which draws nothing).
-    match crate::events::export_tints(&cache.join(TINTS)) {
-        Ok(()) => log("Java mods' content: block tints exported".into()),
-        Err(e) => log(format!("Java mods' content: no block tints: {e}")),
+    horizon_port_pack::pipeline::carry(&work, resources, &all, &log_line)?;
+    if bridge.fabric() {
+        // The creative tabs with the mods' (the game puts it over the prepared one: `creative`).
+        match crate::events::export_creative(&cache.join(CREATIVE)) {
+            Ok(()) => log("Java mods' content: creative tabs exported".into()),
+            Err(e) => log(format!("Java mods' content: no creative tabs: {e}")),
+        }
+        // The mods' block tints (the client's: none on a dedicated server, which draws nothing).
+        match crate::events::export_tints(&cache.join(TINTS)) {
+            Ok(()) => log("Java mods' content: block tints exported".into()),
+            Err(e) => log(format!("Java mods' content: no block tints: {e}")),
+        }
     }
     let _ = std::fs::remove_dir_all(&instance);
-    std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
+    if resources.is_some() {
+        std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
+    }
     Ok(carried(&work))
 }

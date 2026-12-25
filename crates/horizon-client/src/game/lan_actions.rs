@@ -2152,8 +2152,16 @@ impl Game<'_> {
                 {
                     let logged = self.world.block_log.as_ref().map_or(0, Vec::len);
                     let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
-                    let used = self.as_guest(host, conn, |g| {
+                    let used = self.as_guest_with_host(host, conn, |g, _host| {
                         // ServerPlayerGameMode.useItemOn's head: a Java mod may take the click.
+                        #[cfg(feature = "java-mods-prototypes")]
+                        if hand == Hand::Main
+                            && g.use_create(hit.pos, |game, pos| {
+                                !game.under_spawn_protection(_host, gi, pos)
+                            })
+                        {
+                            return (true, true, false);
+                        }
                         if let Some(swing) =
                             g.java_use_block(hit.pos, p.face, hit.point, hand == Hand::Off)
                         {
