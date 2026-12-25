@@ -96,6 +96,38 @@ versions or a client-only dependency. The runner never deletes or excludes a jar
 from the supplied selection. A successful registry export does not imply a
 successful content conversion, world load or mod-specific event handling.
 
+When two jars declare the same mod ID, the importer follows the version
+chosen by FML. An ambiguous match stops conversion. Forge can add custom
+item rarities. These use the template’s rarity in Horizon and are reported
+as differences during conversion. If the combined content overlay fails,
+the Forge client stops before opening the world. The developer override
+`HORIZON_JAVA_OPTIONAL=1` allows fallback and can cause loss of modded
+content if used with a save. Leave it unset when playing.
+
+### Large state registries
+
+The host world supports up to 1,048,576 combined block states. For a **new**
+test instance, set `HORIZON_FORGE1201_STATE_BUDGET=154000` to limit the number
+of Forge states exported. The budget counts Forge's vanilla reference blocks
+as well. The final host total can differ because the vanilla versions differ.
+With the option unset the exporter emits every state.
+
+The exporter keeps all block IDs. It reduces blocks in descending order of
+potential savings with ties broken by ID. A reduced block retains its default
+and its facing, axis and rotation variants. Other properties stay at default
+values. Minecraft, Create, Farmer's Delight and Iron Chests are always exported
+in full. The log shows the original and reduced counts. A budget too small to
+preserve those guarantees is an error. Use the same budget, jars and bridge
+version whenever reopening a test save. Reducing the export can affect models,
+placement, waterlogging and interactions. Never apply it to an existing save.
+
+For repeated runs in the same game directory, `HORIZON_FORGE1201_CACHE=1`
+allows reuse of a completed conversion from a sibling session. Forge still
+starts and exports fresh registry facts every time. The key covers the
+importer format, loaded mod IDs and versions, jar names and bytes, the host
+block and item tables and the new export. Keep the whole `.horizon-cache`
+directory together. If its files have been manually edited, disable reuse.
+
 ## What the tests establish
 
 - The default probe compares Forge's live block and item IDs against the declarations read

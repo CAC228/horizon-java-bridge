@@ -10,8 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "prototypes")]
+mod forge_cache;
+
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 17;
+const FORMAT: u32 = 19;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`].
 pub fn stamp(jars: &[PathBuf]) -> String {
@@ -178,6 +181,43 @@ fn build_inner(
     let log_line = |line: String| log(format!("Java mods' content: {line}"));
     horizon_port_pack::pipeline::import(&instance, &work, &log_line)?;
     let records = horizon_port_pack::pipeline::inventory(&work, true, &log_line)?;
+    #[cfg(feature = "prototypes")]
+    let records = if matches!(bridge.loader, crate::Loader::Forge1201) {
+        let chosen = crate::forge1201::selected_jars(
+            records.iter().map(|r| {
+                r.info.as_ref().map_or(("", ""), |info| {
+                    (info.mod_id.as_str(), info.version.as_str())
+                })
+            }),
+            bridge.mods(),
+        )?;
+        if chosen.contains(&false) {
+            let filtered = records
+                .into_iter()
+                .zip(chosen)
+                .filter_map(|(r, keep)| {
+                    if !keep {
+                        log_line(format!(
+                            "{}: skipping duplicate jar {}, using the version selected by Forge",
+                            r.key, r.version
+                        ));
+                    }
+                    keep.then_some(r)
+                })
+                .collect::<Vec<_>>();
+            horizon_port_pack::pipeline::write_json(&work.join("inventory.json"), &filtered)?;
+            std::fs::write(
+                work.join("inventory.csv"),
+                horizon_port_pack::inventory::csv(&filtered),
+            )
+            .map_err(|e| e.to_string())?;
+            filtered
+        } else {
+            records
+        }
+    } else {
+        records
+    };
     let namespaces = crate::events::export_facts(&work.join("oracle/facts.json"))?;
     log(format!(
         "Java mods' content: the mods register in {}",
@@ -190,7 +230,40 @@ fn build_inner(
     // Every jar is carried: its assets and data under its own namespaces (a mod with no
     // blocks still has names, recipes and loot Horizon reads).
     let all: Vec<String> = records.iter().map(|r| r.key.clone()).collect();
-    horizon_port_pack::pipeline::carry(&work, resources, &all, &log_line)?;
+    #[cfg(feature = "prototypes")]
+    let reuse = resources
+        .filter(|_| matches!(bridge.loader, crate::Loader::Forge1201))
+        .filter(|_| std::env::var("HORIZON_FORGE1201_CACHE").is_ok_and(|s| s == "1"))
+        .and_then(|base| forge_cache::digest(jars, base, &work, bridge.mods()).ok());
+    #[cfg(feature = "prototypes")]
+    let expected = records
+        .iter()
+        .filter(|r| {
+            r.jar.is_some()
+                && r.info
+                    .as_ref()
+                    .is_some_and(|info| horizon_port_pack::carry::valid_mod_id(&info.mod_id))
+        })
+        .count();
+    #[cfg(feature = "prototypes")]
+    if let Some(key) = &reuse
+        && let Some(folders) = forge_cache::previous(cache, key, expected)
+    {
+        let _ = std::fs::remove_dir_all(&instance);
+        log_line(format!(
+            "{} mods reused after Forge registry export",
+            folders.len()
+        ));
+        return Ok(folders);
+    }
+    let _converted = horizon_port_pack::pipeline::carry(&work, resources, &all, &log_line)?;
+    #[cfg(feature = "prototypes")]
+    if let Some(key) = reuse
+        && _converted == expected
+        && carried(&work).len() == expected
+    {
+        forge_cache::record(&work, &key);
+    }
     if bridge.fabric() {
         // The creative tabs with the mods' (the game puts it over the prepared one: `creative`).
         match crate::events::export_creative(&cache.join(CREATIVE)) {

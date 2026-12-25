@@ -503,6 +503,14 @@ fn class_archive(jars: &[PathBuf]) -> Option<PathBuf> {
     Some(cache.join(name))
 }
 
+/// Reject an unusable overlay before the integrated server opens a modded save.
+#[cfg(feature = "java-mods-prototypes")]
+pub(in crate::game) fn forge_content_failed(error: &dyn std::fmt::Display) {
+    if forge1201_install().is_some() && horizon_jvm::get().is_some() {
+        not_started(&format!("Forge 1.20.1 content overlay: {error}"));
+    }
+}
+
 /// The player's mods can't run. The game stops rather than going on without them: they'd think
 /// the mods were loaded, and a world opened without its mods loses their blocks and items.
 /// `HORIZON_JAVA_OPTIONAL=1` goes on without them. Exits with [`horizon_jvm::NOT_STARTED_EXIT`].

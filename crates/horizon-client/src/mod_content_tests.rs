@@ -2,6 +2,14 @@ use super::*;
 use crate::{assets::Assets, blocks::BlockFacts, items::Items};
 
 #[test]
+fn nested_tags_are_custom_data() {
+    assert!(is_data_tag("data/m/tags/block/test.json"));
+    assert!(is_data_tag("data/m/tags/worldgen/biome/group.json"));
+    assert!(!is_data_tag("data/m/custom/tags/test.json"));
+    assert!(!is_data_tag("assets/m/tags/test.json"));
+}
+
+#[test]
 fn renames_ids_keys_and_states() {
     let mut r = Rename::new("minecraft:iron_block", "ruby:ruby_block");
     r.states = 10..12;

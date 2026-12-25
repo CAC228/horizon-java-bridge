@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -58,6 +59,7 @@ public final class Content {
     }
 
     private static String writeFacts(String output) throws IOException {
+        Set<String> reduced = projectedBlocks();
         var namespaces = new TreeSet<String>();
         Path path = Path.of(output);
         Files.createDirectories(path.getParent());
@@ -71,7 +73,7 @@ public final class Content {
                 namespaces.add(key.m_135827_());
                 try {
                     json.name(key.toString());
-                    JSON.toJson(blockFacts(block), json);
+                    JSON.toJson(blockFacts(block, reduced.contains(key.toString())), json);
                 } catch (RuntimeException e) {
                     throw new IllegalStateException("Cannot export Forge block " + key, e);
                 }
@@ -126,7 +128,34 @@ public final class Content {
         return result;
     }
 
-    private static JsonObject blockFacts(Block block) {
+    private static Set<String> projectedBlocks() {
+        String env = System.getenv("HORIZON_FORGE1201_STATE_BUDGET");
+        if (env == null || env.isBlank()) return Set.of();
+        int limit = Integer.parseInt(env);
+        var plan = new StateBudget();
+        var exact = Set.of("minecraft", "create", "farmersdelight", "ironchest");
+        for (Block block : ForgeRegistries.BLOCKS) {
+            var id = ForgeRegistries.BLOCKS.getKey(block);
+            String ns = id.m_135827_();
+            if (ns.equals("forge")) continue;
+            int n = block.m_49965_().m_61056_().size();
+            int keep = 1;
+            for (var p : block.m_49965_().m_61092_()) {
+                if (orientation(p)) keep *= p.m_6908_().size();
+            }
+            plan.add(id.toString(), n, exact.contains(ns) ? n : keep);
+        }
+        return plan.select(limit);
+    }
+
+    private static boolean orientation(Property<?> property) {
+        return switch (property.m_61708_()) {
+            case "facing", "axis", "horizontal_facing", "horizontal_axis", "rotation" -> true;
+            default -> false;
+        };
+    }
+
+    private static JsonObject blockFacts(Block block, boolean reduced) {
         var data = new JsonObject();
         var classes = new JsonArray();
         for (Class<?> c = block.getClass(); c != Object.class; c = c.getSuperclass()) classes.add(c.getName());
@@ -140,13 +169,26 @@ public final class Content {
         var props = new JsonObject();
         for (var p : definition.m_61092_()) {
             var values = new JsonArray();
-            for (var value : p.m_6908_()) values.add(valueName(p, value));
+            if (reduced && !orientation(p)) {
+                values.add(valueName(p, block.m_49966_().m_61143_(p)));
+            } else {
+                for (var value : p.m_6908_()) values.add(valueName(p, value));
+            }
             props.add(p.m_61708_(), values);
         }
         data.add("properties", props);
         data.addProperty("default", stateKey(block.m_49966_()));
         var states = new JsonObject();
-        for (var state : definition.m_61056_()) states.add(stateKey(state), stateFacts(state));
+        variants: for (var state : definition.m_61056_()) {
+            if (reduced) {
+                for (var p : definition.m_61092_()) {
+                    if (!orientation(p) && !state.m_61143_(p).equals(block.m_49966_().m_61143_(p))) {
+                        continue variants;
+                    }
+                }
+            }
+            states.add(stateKey(state), stateFacts(state));
+        }
         data.add("states", states);
         return data;
     }

@@ -497,8 +497,12 @@ impl Facts {
         if item.max_stack_size != 64 {
             decl["max_stack_size"] = json!(item.max_stack_size);
         }
-        if item.rarity != "common" {
-            decl["rarity"] = json!(item.rarity);
+        // Forge extends Rarity. An unknown enum value in one item otherwise
+        // invalidates every declaration in the same mod at load time.
+        match item.rarity.as_str() {
+            "common" => {}
+            "uncommon" | "rare" | "epic" => decl["rarity"] = json!(item.rarity),
+            custom => differences.push(format!("custom rarity {custom} uses the template rarity")),
         }
         if let Some(armor) = item.armor.as_ref().filter(|a| !a.material.is_empty())
             && !self.armor_asset_exists(armor, owned)
@@ -790,6 +794,22 @@ mod tests {
         assert_eq!(door(&me), Some(SelfDrop::Always));
         // Something else from the upper half: not a door table.
         assert_eq!(door(&json!({"hand": {"m:other": 1}})), None);
+    }
+
+    #[test]
+    fn custom_forge_rarity_falls_back_without_losing_the_item() {
+        let facts: Facts = serde_json::from_value(json!({
+            "blocks": {},
+            "items": {
+                "m:disc": {"class": "net.minecraft.world.item.Item", "max_stack_size": 1, "rarity": "m:antique"},
+                "m:gem": {"class": "net.minecraft.world.item.Item", "max_stack_size": 64, "rarity": "rare"}
+            }
+        })).unwrap();
+        let (disc, differences) = facts.item("m:disc", &["m"]).unwrap();
+        assert!(disc.get("rarity").is_none());
+        assert_eq!(disc["max_stack_size"], 1);
+        assert!(differences.iter().any(|d| d.contains("m:antique")));
+        assert_eq!(facts.item("m:gem", &["m"]).unwrap().0["rarity"], "rare");
     }
 
     #[test]

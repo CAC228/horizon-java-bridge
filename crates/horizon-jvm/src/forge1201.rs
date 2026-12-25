@@ -15,6 +15,44 @@ pub fn active() -> bool {
     crate::get().is_some_and(|b| matches!(b.loader, Loader::Forge1201))
 }
 
+/// FML resolves duplicate IDs before it registers content. The porter's
+/// output directory is keyed by ID, so a second jar must not overwrite
+/// the selected version just because its filename sorted last.
+pub(crate) fn selected_jars<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a str)>,
+    loaded: &[String],
+) -> Result<Vec<bool>, String> {
+    let entries = entries.collect::<Vec<_>>();
+    let mut groups = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+    for (i, (id, _)) in entries.iter().enumerate() {
+        if !id.is_empty() {
+            groups.entry(id).or_default().push(i);
+        }
+    }
+    let mut selected = vec![true; entries.len()];
+    for (id, indices) in groups {
+        if indices.len() < 2 {
+            continue;
+        }
+        let version = loaded
+            .iter()
+            .filter_map(|s| s.split_once(' '))
+            .find(|(key, _)| *key == id)
+            .map(|(_, version)| version);
+        let mut matched = 0;
+        for i in indices {
+            selected[i] = Some(entries[i].1) == version;
+            matched += usize::from(selected[i]);
+        }
+        if matched != 1 {
+            return Err(format!(
+                "ambiguous duplicate Forge jars for {id}, keep only the version selected by FML ({version:?})"
+            ));
+        }
+    }
+    Ok(selected)
+}
+
 pub(crate) const BOOT: &str = "dev/horizonlab/bridge/forge1201/ForgeBoot";
 const MAIN: &str = "cpw.mods.bootstraplauncher.BootstrapLauncher";
 const PLATFORM: &str = "forge1201-platform.jar";
@@ -352,6 +390,22 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn carry_only_the_version_chosen_by_fml() {
+        let jars = [("idas", "1.11.1"), ("single", "1"), ("idas", "1.10.3")];
+        let loaded = ["idas 1.11.1".to_string()];
+        assert_eq!(
+            selected_jars(jars.into_iter(), &loaded).unwrap(),
+            [true, true, false]
+        );
+        assert_eq!(
+            selected_jars(jars.into_iter().rev(), &loaded).unwrap(),
+            [false, true, true]
+        );
+        assert!(selected_jars(jars.into_iter(), &[]).is_err());
+        assert!(selected_jars([jars[0], jars[0]].into_iter(), &loaded).is_err());
     }
 
     #[test]

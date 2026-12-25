@@ -2258,6 +2258,9 @@ impl Overlay<'_> {
     }
     /// A new file at `rel` in place of the link to the base's.
     fn create(&self, rel: &str) -> Result<fs::File> {
+        Ok(fs::File::create(self.replacement(rel)?)?)
+    }
+    fn replacement(&self, rel: &str) -> Result<PathBuf> {
         let rel = Path::new(rel);
         if let Some(parent) = rel.parent() {
             self.dir(parent)?;
@@ -2266,7 +2269,7 @@ impl Overlay<'_> {
         if fs::symlink_metadata(&path).is_ok() {
             fs::remove_file(&path)?;
         }
-        Ok(fs::File::create(path)?)
+        Ok(path)
     }
 }
 fn out_path(overlay: &Overlay<'_>, rel: &str) -> PathBuf {
@@ -2543,6 +2546,36 @@ fn tables(base: &Path, plan: &Plan, overlay: &Overlay<'_>) -> Result<()> {
     Ok(())
 }
 
+// Only the first directory after the namespace selects the data type.
+// Mods can put their own formats under e.g. data/<ns>/custom/tags/.
+fn is_data_tag(file: &str) -> bool {
+    file.strip_prefix("data/")
+        .and_then(|path| path.split_once('/'))
+        .is_some_and(|(_, path)| path.starts_with("tags/"))
+}
+
+// Immutable Forge conversions can use the same NTFS optimization as the base.
+// Never share file contents with a player's editable mods/ directory.
+#[cfg(windows)]
+fn forge_cache_source(out: &Path, source: &Path) -> bool {
+    if std::env::var("HORIZON_FORGE1201_CACHE").as_deref() != Ok("1") {
+        return false;
+    }
+    let Some(cache) = out.parent().and_then(|path| path.canonicalize().ok()) else {
+        return false;
+    };
+    let Ok(source) = source.canonicalize() else {
+        return false;
+    };
+    let Ok(rel) = source.strip_prefix(&cache) else {
+        return false;
+    };
+    let parts: Vec<_> = rel.iter().filter_map(|s| s.to_str()).collect();
+    matches!(parts.as_slice(), [name, "content", "work", "mods", _, "carry"]
+        if name.starts_with("forge1201-"))
+        && source.is_dir()
+}
+
 /// Builds the content root for `mods` over `base` in `out`. Returns the
 /// warnings for the log: the shared tags a mod replaced.
 pub fn build(base: &Path, mods: &[ContentMod], out: &Path) -> Result<Vec<String>> {
@@ -2572,10 +2605,12 @@ pub fn build(base: &Path, mods: &[ContentMod], out: &Path) -> Result<Vec<String>
     let mut atlases: BTreeMap<String, Vec<J>> = BTreeMap::new();
     for m in mods {
         let declarations = format!("data/{}/horizon/", m.id);
+        #[cfg(windows)]
+        let link_cache = forge_cache_source(out, m.content.source());
         let mut reader = m.content.reader()?;
         for file in &m.content.files {
             let bytes = reader.read(file)?;
-            let is_tag = file.starts_with("data/") && file.contains("/tags/");
+            let is_tag = is_data_tag(file);
             if is_tag && file.ends_with(".json") {
                 let doc: J = serde_json::from_slice(&bytes).map_err(|e| format!("{file}: {e}"))?;
                 let Some(J::Arr(values)) = doc.get("values") else {
@@ -2596,6 +2631,19 @@ pub fn build(base: &Path, mods: &[ContentMod], out: &Path) -> Result<Vec<String>
                     .or_default()
                     .extend(sources.iter().cloned());
             } else if !file.starts_with(&declarations) {
+                #[cfg(windows)]
+                if link_cache {
+                    let target = m.content.source().join(file);
+                    let at = overlay.replacement(file)?;
+                    if !fs::symlink_metadata(&target).is_ok_and(|m| m.is_file())
+                        || fs::hard_link(target, &at).is_err()
+                    {
+                        fs::write(at, &bytes)?;
+                    }
+                } else {
+                    overlay.write(file, &bytes)?;
+                }
+                #[cfg(not(windows))]
                 overlay.write(file, &bytes)?;
                 if biomes::is_modifier(file) {
                     let text = String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))?;

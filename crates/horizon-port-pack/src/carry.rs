@@ -764,7 +764,11 @@ fn unreadable(name: &str, bytes: &mut Vec<u8>) -> Option<String> {
     // that replaces: no pack before it defines the tag, so it is the same tag
     // added to (Towns and Towers' biome tags).
     let shared_tag = name.starts_with("data/minecraft/tags/") || name.starts_with("data/c/tags/");
-    let own_tag = !shared_tag && name.starts_with("data/") && name.contains("/tags/");
+    let own_tag = !shared_tag
+        && name
+            .strip_prefix("data/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, path)| path.starts_with("tags/"));
     if own_tag && let Some(o) = value.as_object_mut().filter(|o| o.contains_key("replace")) {
         o.remove("replace");
         *bytes = serde_json::to_vec_pretty(&value).expect("a parsed value serializes");
@@ -861,6 +865,16 @@ fn walkdir_any(dir: &Path) -> bool {
     })
 }
 
+/// Whether a jar's id can have a content directory. Loader services without
+/// mod metadata can appear in the inventory under a synthetic filename.
+pub fn valid_mod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
+}
+
 pub fn carry(
     jar: &Path,
     info: &JarInfo,
@@ -872,12 +886,7 @@ pub fn carry(
 ) -> Result<Report, String> {
     let loaded = pack.loaded;
     let id = &info.mod_id;
-    if id.is_empty()
-        || id.len() > 64
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
-    {
+    if !valid_mod_id(id) {
         return Err(format!(
             "mod id {id:?} is not [a-z0-9_-.]{{1,64}}: rename it before carrying over"
         ));

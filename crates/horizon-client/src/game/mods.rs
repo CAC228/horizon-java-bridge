@@ -125,6 +125,8 @@ pub(super) fn content_root(
                 Ok(types) => known.insert(types),
                 Err(e) => {
                     log::warn!("Horizon: content mods not loaded: {e}");
+                    #[cfg(feature = "java-mods-prototypes")]
+                    super::java_mods::forge_content_failed(&e);
                     register_mob_effects(&[]);
                     return root.to_owned();
                 }
@@ -183,6 +185,8 @@ pub(super) fn content_root(
         }
         Err(e) => {
             log::warn!("Horizon: content mods not loaded: {e}");
+            #[cfg(feature = "java-mods-prototypes")]
+            super::java_mods::forge_content_failed(&e);
             register_mob_effects(&[]);
             register_entity_types(&[]);
             register_menu_types(&[]);
