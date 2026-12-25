@@ -128,6 +128,15 @@ importer format, loaded mod IDs and versions, jar names and bytes, the host
 block and item tables and the new export. Keep the whole `.horizon-cache`
 directory together. If its files have been manually edited, disable reuse.
 
+On Windows the content root may hard-link files in the local conversion
+cache. It does not link to the original mod library. Only `data/<namespace>/tags/`
+is a Minecraft tag directory. A nested `custom/tags/` remains mod-specific data.
+
+Kelp variants that inherit the built-in growing-plant rule can use a namespaced
+head and body, for example `garden:dulse_kelp` and `garden:dulse_kelp_plant`.
+Both must exist and have that rule. Each pair keeps its own support checks.
+This handles initial block survival, without simulating Java plant growth.
+
 ## What the tests establish
 
 - The default probe compares Forge's live block and item IDs against the declarations read

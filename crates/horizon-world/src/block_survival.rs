@@ -304,6 +304,7 @@ impl<'r> BlockSurvivalRegistry<'r> {
                     }
                 }
                 SurvivalRule::GrowingPlant => {
+                    let mod_body;
                     let (head, body, direction, kelp) = match state.name.as_str() {
                         "minecraft:kelp" | "minecraft:kelp_plant" => (
                             "minecraft:kelp",
@@ -329,7 +330,21 @@ impl<'r> BlockSurvivalRegistry<'r> {
                             Direction::Down,
                             false,
                         ),
-                        _ => return Err(invalid("unknown growing plant family")),
+                        name => {
+                            let Some((head, body)) = mod_kelp_pair(name) else {
+                                return Err(invalid("unknown growing plant family"));
+                            };
+                            for member in [head, body.as_str()] {
+                                if !matches!(
+                                    definitions.rules.get(member),
+                                    Some(SurvivalRule::GrowingPlant)
+                                ) {
+                                    return Err(invalid("missing paired mod kelp definition"));
+                                }
+                            }
+                            mod_body = body;
+                            (head, mod_body.as_str(), Direction::Up, true)
+                        }
                     };
                     Rule::GrowingPlant {
                         head: registry
@@ -1203,6 +1218,32 @@ impl<'r> BlockSurvivalRegistry<'r> {
         }
     }
 }
+// A Forge block that inherits kelp's template keeps its own namespaced pair.
+// The caller checks both survival rules and both states against the registry.
+fn mod_kelp_pair(name: &str) -> Option<(&str, String)> {
+    let head = name.strip_suffix("_plant").unwrap_or(name);
+    let (namespace, id) = head.split_once(':')?;
+    (namespace != "minecraft" && !namespace.is_empty() && (id == "kelp" || id.ends_with("_kelp")))
+        .then(|| (head, format!("{head}_plant")))
+}
+
+#[test]
+fn kelp_survival_pairs_stay_within_their_mod_and_species() {
+    for head in ["garden:dulse_kelp", "garden:vermilion_kelp", "other:kelp"] {
+        let body = format!("{head}_plant");
+        assert_eq!(mod_kelp_pair(head), Some((head, body.clone())));
+        assert_eq!(mod_kelp_pair(&body), mod_kelp_pair(head));
+    }
+    for name in [
+        "minecraft:kelp",
+        "minecraft:odd_kelp",
+        "garden:cave_vines",
+        "kelp",
+    ] {
+        assert!(mod_kelp_pair(name).is_none());
+    }
+}
+
 fn relative(position: [i32; 3], direction: Direction) -> [i32; 3] {
     let normal = direction.normal();
     std::array::from_fn(|i| position[i].wrapping_add(normal[i]))
